@@ -20,18 +20,21 @@
   <p>必留组：
     {% for g in must_keep %}<span class="pill keep">{{ g }}</span>{% else %}<span class="muted">未指定</span>{% endfor %}
   </p>
-  <p class="muted">试片共 {{ tile_count }} 片；已登记取出 {{ logs|length }} 片。
+  <p class="muted">试片共 {{ tile_count }} 片；已登记取出 {{ logs|length }} 片（均按实物计数，
+     同一片无论有几笔历史记录只算一片）。
      留窑规则：只有全组齐全且每片都能达标，整组才可留窑。</p>
 </div>
 
 <h3>对照组状态</h3>
 <table>
-  <tr><th>对照组</th><th>片数</th><th>在窑</th><th>是否齐全</th><th>整组达标设温区间</th><th>说明</th></tr>
+  <tr><th>对照组</th><th>总片数</th><th>已取</th><th>在窑</th><th>仍在窑片号</th><th>是否齐全</th><th>整组达标设温区间</th><th>说明</th></tr>
   {% for name, g in info.items() %}
   <tr>
     <td>{{ name }}</td>
     <td>{{ g.total }}</td>
+    <td>{{ g.removed }}</td>
     <td>{{ g.inside }}</td>
+    <td>{% for c in g.inside_codes %}{{ c }}{% if not loop.last %}、{% endif %}{% else %}<span class="muted">无</span>{% endfor %}</td>
     <td>{% if g.complete %}<span class="pill keep">齐全</span>{% else %}<span class="pill drop">缺片</span>{% endif %}</td>
     <td>{% if g.feasible %}<span class="range">{{ g.feasible[0] }}℃ ~ {{ g.feasible[1] }}℃</span>
         {% else %}<span class="muted">无（缺温差或温区无交集）</span>{% endif %}</td>

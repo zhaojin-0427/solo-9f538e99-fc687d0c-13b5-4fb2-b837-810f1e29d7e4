@@ -160,6 +160,65 @@ class TestRemovalPlanAndRecheck(unittest.TestCase):
         self.assertEqual(recheck_after_removal(tiles, OFFSETS), [])
 
 
+class TestRegisterRemovalDedup(unittest.TestCase):
+    """同一片只登记一次：原子写入 + 读取按实物聚合。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "test.db"
+        db.init_db(self.db_path)
+        self.conn = db.get_conn(self.db_path)
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def test_second_registration_skipped(self):
+        self.assertTrue(db.register_removal(self.conn, 1, note="甲"))
+        self.assertFalse(db.register_removal(self.conn, 1, note="乙"))
+        self.conn.commit()
+        rows = self.conn.execute(
+            "SELECT note FROM removals WHERE tile_id=1").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["note"], "甲")  # 保留最先入账的一笔
+
+    def test_unknown_tile_not_registered(self):
+        self.assertFalse(db.register_removal(self.conn, 9999))
+        self.conn.commit()
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM removals").fetchone()[0], 0)
+
+    def test_legacy_duplicate_rows_counted_once(self):
+        # 旧账：同一片历史上被并发登记了两笔，原始行保留
+        self.conn.execute(
+            "INSERT INTO removals(tile_id, removed_at, note)"
+            " VALUES (9, '2026-12-01T09:00:00', '老师甲')")
+        self.conn.execute(
+            "INSERT INTO removals(tile_id, removed_at, note)"
+            " VALUES (9, '2026-12-01T09:05:00', '老师乙')")
+        self.conn.commit()
+        # load_tiles 不扇出：一片一行，取最先入账时间
+        tiles = db.load_tiles(self.conn)
+        t9 = [t for t in tiles if t.id == 9]
+        self.assertEqual(len(t9), 1)
+        self.assertTrue(t9[0].removed)
+        self.assertEqual(t9[0].removed_at, "2026-12-01T09:00:00")
+        # 组统计按实物：G5 共 2 片，已取 1，在窑片号 H-502
+        info = evaluate_groups(tiles, OFFSETS)
+        self.assertEqual(info["G5 花釉组"]["total"], 2)
+        self.assertEqual(info["G5 花釉组"]["removed"], 1)
+        self.assertEqual(info["G5 花釉组"]["inside"], 1)
+        self.assertEqual(info["G5 花釉组"]["inside_codes"], ["H-502"])
+        # 记录页每片一笔：最先入账时间 + 全部原始记录可展开
+        logs = db.removal_log(self.conn)
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["removed_at"], "2026-12-01T09:00:00")
+        self.assertEqual(logs[0]["note"], "老师甲")
+        self.assertEqual(logs[0]["dup_count"], 2)
+        self.assertEqual(
+            [e["note"] for e in logs[0]["entries"]], ["老师甲", "老师乙"])
+
+
 class TestFlaskRoutes(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -245,6 +304,96 @@ class TestFlaskRoutes(unittest.TestCase):
         self.client.post("/tiles", data={"action": "reset"})
         self.assertEqual(db.removal_log(db.get_conn(self.db_path)), [])
         self.assertEqual(len(db.load_tiles(db.get_conn(self.db_path))), 15)
+
+    def test_same_tile_twice_in_one_batch(self):
+        # 同一批清单里同一片出现两次：只入账一次，其余片照常登记
+        resp = self.client.post(
+            "/removals/register", data={"tile_ids": ["9", "9", "10"]},
+            follow_redirects=True)
+        self.assertIn("本次新登记取出 2 片".encode(), resp.data)
+        conn = db.get_conn(self.db_path)
+        self.assertEqual(
+            conn.execute("SELECT COUNT(*) FROM removals").fetchone()[0], 2)
+        conn.close()
+
+    def test_overlapping_batches_counted_once(self):
+        # 两位老师先后提交部分重合的清单：重合片只入账一次
+        resp = self.client.post(
+            "/removals/register", data={"tile_ids": ["9", "10"], "note": "甲"},
+            follow_redirects=True)
+        self.assertIn("本次新登记取出 2 片".encode(), resp.data)
+        resp = self.client.post(
+            "/removals/register", data={"tile_ids": ["10", "11"], "note": "乙"},
+            follow_redirects=True)
+        self.assertIn("本次新登记取出 1 片".encode(), resp.data)
+        self.assertIn("跳过 1 片此前已登记".encode(), resp.data)
+        # 实物共 3 片，每片一笔
+        conn = db.get_conn(self.db_path)
+        rows = conn.execute(
+            "SELECT tile_id, COUNT(*) c FROM removals GROUP BY tile_id"
+        ).fetchall()
+        conn.close()
+        self.assertEqual(sorted(r["tile_id"] for r in rows), [9, 10, 11])
+        self.assertTrue(all(r["c"] == 1 for r in rows))
+        # 取出记录页每片一笔
+        resp = self.client.get("/records")
+        for code in ["H-501", "H-502", "J-601"]:
+            self.assertEqual(resp.data.count(code.encode()), 1, code)
+        # 总览按实物计数
+        resp = self.client.get("/")
+        self.assertIn("已登记取出 3 片".encode(), resp.data)
+
+    def test_simultaneous_submissions_no_duplicate(self):
+        # 两位老师真正同时提交（多线程并发）：重合片也只入账一次
+        import threading
+        barrier = threading.Barrier(2)
+        clients = [self.app.test_client(), self.app.test_client()]
+        results = [None, None]
+
+        def submit(i, ids, note):
+            barrier.wait()
+            results[i] = clients[i].post(
+                "/removals/register",
+                data={"tile_ids": ids, "note": note}).status_code
+
+        t1 = threading.Thread(target=submit, args=(0, ["9", "10"], "甲"))
+        t2 = threading.Thread(target=submit, args=(1, ["10", "11"], "乙"))
+        t1.start(); t2.start(); t1.join(20); t2.join(20)
+        self.assertEqual(results, [302, 302])
+        conn = db.get_conn(self.db_path)
+        rows = conn.execute(
+            "SELECT tile_id, COUNT(*) c FROM removals GROUP BY tile_id"
+            " ORDER BY tile_id").fetchall()
+        conn.close()
+        self.assertEqual(
+            [(r["tile_id"], r["c"]) for r in rows], [(9, 1), (10, 1), (11, 1)])
+
+    def test_legacy_duplicates_expandable_on_records_page(self):
+        # 旧账已有重复：记录页每片一笔、可展开看各笔；各页按实物计数
+        conn = db.get_conn(self.db_path)
+        conn.execute(
+            "INSERT INTO removals(tile_id, removed_at, note)"
+            " VALUES (9, '2026-12-01T09:00:00', '老师甲的清单')")
+        conn.execute(
+            "INSERT INTO removals(tile_id, removed_at, note)"
+            " VALUES (9, '2026-12-01T09:00:07', '老师乙的清单')")
+        conn.commit()
+        conn.close()
+        resp = self.client.get("/records")
+        self.assertEqual(resp.data.count("H-501".encode()), 1)  # 主表每片一笔
+        self.assertIn("2 笔".encode(), resp.data)                # 重复入账标记
+        self.assertIn("老师甲的清单".encode(), resp.data)          # 展开的原始各笔
+        self.assertIn("老师乙的清单".encode(), resp.data)
+        self.assertIn("2026-12-01T09:00:07".encode(), resp.data)
+        # 总览按实物计数，组表给出已取与在窑片号
+        resp = self.client.get("/")
+        self.assertIn("已登记取出 1 片".encode(), resp.data)
+        self.assertIn("H-502".encode(), resp.data)
+        # 取片页同一片只出现一次，各组进度表按实物
+        self.client.post("/plan/select", data={"temp": "1225"})
+        resp = self.client.get("/removals")
+        self.assertEqual(resp.data.count("H-501".encode()), 1)
+        self.assertIn("各组取片进度".encode(), resp.data)
 
 
 if __name__ == "__main__":

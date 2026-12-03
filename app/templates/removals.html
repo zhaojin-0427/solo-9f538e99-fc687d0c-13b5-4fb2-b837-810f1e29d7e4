@@ -27,6 +27,20 @@
   </div>
   {% endif %}
 
+  <h3>各组取片进度（按实物计数）</h3>
+  <table>
+    <tr><th>对照组</th><th>总片数</th><th>已取片数</th><th>在窑片数</th><th>仍在窑片号</th></tr>
+    {% for name, g in info.items() %}
+    <tr>
+      <td>{{ name }}</td>
+      <td>{{ g.total }}</td>
+      <td>{{ g.removed }}</td>
+      <td>{{ g.inside }}</td>
+      <td>{% for c in g.inside_codes %}{{ c }}{% if not loop.last %}、{% endif %}{% else %}<span class="muted">无（已取完）</span>{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+
   <form method="post" action="{{ url_for('register') }}">
     <table>
       <tr>

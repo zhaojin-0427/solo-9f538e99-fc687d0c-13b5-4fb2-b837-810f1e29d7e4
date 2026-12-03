@@ -2,17 +2,37 @@
 {% block title %}取出记录 · 陶艺配温{% endblock %}
 {% block body %}
 <h2>实际取出记录</h2>
+<p class="muted">每片试片显示一笔，取出时间取该片最先入账的记录。
+   历史账若同一片登记了多笔（例如两位老师同时提交），原始记录全部保留，可展开逐笔核对。</p>
 <table>
-  <tr><th>记录号</th><th>试片编号</th><th>对照组</th><th>釉色</th><th>层</th><th>取出时间</th><th>备注</th></tr>
+  <tr><th>试片编号</th><th>对照组</th><th>釉色</th><th>层</th><th>取出时间（最先入账）</th><th>备注</th><th>入账笔数</th></tr>
   {% for r in logs %}
   <tr>
-    <td>{{ r.id }}</td>
     <td>{{ r.code }}</td>
     <td>{{ r.group_name }}</td>
     <td>{{ r.glaze }}</td>
     <td>{{ r.layer }}</td>
     <td>{{ r.removed_at }}</td>
     <td>{{ r.note or "" }}</td>
+    <td>
+      {% if r.dup_count > 1 %}
+      <details>
+        <summary><span class="pill warn">{{ r.dup_count }} 笔（重复入账，展开核对）</span></summary>
+        <table>
+          <tr><th>记录号</th><th>原始入账时间</th><th>原始备注</th></tr>
+          {% for e in r.entries %}
+          <tr>
+            <td>{{ e.id }}</td>
+            <td>{{ e.removed_at }}</td>
+            <td>{{ e.note or "" }}</td>
+          </tr>
+          {% endfor %}
+        </table>
+      </details>
+      {% else %}
+      1 笔
+      {% endif %}
+    </td>
   </tr>
   {% else %}
   <tr><td colspan="7" class="muted">暂无取出记录。</td></tr>

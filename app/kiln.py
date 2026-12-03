@@ -79,13 +79,16 @@ def evaluate_groups(
 
     result: dict[str, dict] = {}
     for name, members in sorted(groups.items()):
+        members = sorted(members, key=lambda x: x.code)
         complete = is_group_complete(members)
         feasible = group_feasible_range(members, offsets)
         result[name] = {
             "name": name,
-            "tiles": sorted(members, key=lambda x: x.code),
+            "tiles": members,
             "total": len(members),
             "inside": sum(1 for t in members if not t.removed),
+            "removed": sum(1 for t in members if t.removed),
+            "inside_codes": [t.code for t in members if not t.removed],
             "complete": complete,
             "feasible": feasible,
         }

@@ -154,44 +154,60 @@ def create_app() -> Flask:
         conn, tiles, offsets, bounds, must_keep, selected_temp = load_ctx()
         plan = None
         warnings = recheck_after_removal(tiles, offsets)
+        info = evaluate_groups(tiles, offsets)
         if selected_temp is not None:
             plan = removal_plan(tiles, offsets, selected_temp)
         return render_template(
             "removals.html", plan=plan, bounds=bounds, offsets=offsets,
-            selected_temp=selected_temp, warnings=warnings,
+            selected_temp=selected_temp, warnings=warnings, info=info,
         )
 
     @app.post("/removals/register")
     def register():
         conn = db.get_conn()
-        ids = request.form.getlist("tile_ids")
+        # 同一批清单里同一片可能被勾选多次（两位老师的清单部分重合）：
+        # 先去重，同一片在本批只入账一次，其余尚未登记的片照常入账。
+        ids = list(dict.fromkeys(request.form.getlist("tile_ids")))
         if not ids:
             flash("未勾选任何试片", "error")
             return redirect(url_for("removals_page"))
-        count = 0
+        note = request.form.get("note", "")
+        new_codes, skipped_codes = [], []
         for raw in ids:
             try:
                 tile_id = int(raw)
             except ValueError:
                 continue
-            if db.register_removal(conn, tile_id, note=request.form.get("note", "")):
-                count += 1
+            row = conn.execute(
+                "SELECT code FROM tiles WHERE id=?", (tile_id,)
+            ).fetchone()
+            if row is None:
+                continue
+            if db.register_removal(conn, tile_id, note=note):
+                new_codes.append(row["code"])
+            else:
+                skipped_codes.append(row["code"])
         conn.commit()
         # 登记后立即重新核对
         tiles = db.load_tiles(conn)
         warnings = recheck_after_removal(
             tiles, json.loads(db.get_setting(conn, "layer_offsets", "{}"))
         )
+        msg = f"本次新登记取出 {len(new_codes)} 片"
+        if new_codes:
+            msg += "（" + "、".join(new_codes) + "）"
+        if skipped_codes:
+            msg += ("；跳过 " + str(len(skipped_codes)) + " 片此前已登记："
+                    + "、".join(skipped_codes))
         if warnings:
             groups = "、".join(w["group"] for w in warnings)
             flash(
-                f"本次新登记取出 {count} 片（已登记过的试片自动跳过）。"
-                f"重新核对发现缺片组（{groups}）仍有试片在窑，"
+                msg + "。重新核对发现缺片组（" + groups + "）仍有试片在窑，"
                 "按规则这些试片也须取出，请在下方清单继续登记。",
                 "warn",
             )
         else:
-            flash(f"本次新登记取出 {count} 片，重新核对通过：窑内不存在缺片组", "ok")
+            flash(msg + "，重新核对通过：窑内不存在缺片组", "ok")
         return redirect(url_for("removals_page"))
 
     # ---------- 取出记录 ----------

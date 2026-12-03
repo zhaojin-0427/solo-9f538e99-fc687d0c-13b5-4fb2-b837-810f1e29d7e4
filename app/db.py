@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- 查询用普通索引。注意：removals.tile_id 故意不加 UNIQUE 约束——
+-- 历史库可能已存在并发写入的重复行，旧账需原样保留供展开核对；
+-- 防重由 register_removal 的原子 INSERT ... WHERE NOT EXISTS 保证。
+CREATE INDEX IF NOT EXISTS idx_removals_tile ON removals(tile_id);
 """
 
 # ---- 演示数据 -------------------------------------------------------------
@@ -110,10 +115,18 @@ def reset_db(db_path: Path | None = None) -> None:
 
 
 def load_tiles(conn: sqlite3.Connection) -> list[Tile]:
+    """按实物加载试片：一片一行，无论它有几条取出记录。
+
+    旧库可能因并发登记留下同一 tile_id 的多条 removals 行，
+    这里按 tile 聚合（取最先入账时间），避免 JOIN 扇出把一片算成多片。
+    """
     rows = conn.execute(
         "SELECT t.id, t.code, t.group_name, t.glaze, t.low, t.high, t.layer,"
         " t.note, r.removed_at AS removed_at"
-        " FROM tiles t LEFT JOIN removals r ON r.tile_id = t.id"
+        " FROM tiles t LEFT JOIN ("
+        "   SELECT tile_id, MIN(removed_at) AS removed_at"
+        "   FROM removals GROUP BY tile_id"
+        " ) r ON r.tile_id = t.id"
         " ORDER BY t.group_name, t.code"
     ).fetchall()
     return [
@@ -141,23 +154,51 @@ def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def register_removal(conn: sqlite3.Connection, tile_id: int, note: str = "") -> bool:
-    """登记一片试片的实际取出；已登记则返回 False。"""
-    exists = conn.execute(
-        "SELECT 1 FROM removals WHERE tile_id=?", (tile_id,)
-    ).fetchone()
-    if exists:
-        return False
-    conn.execute(
-        "INSERT INTO removals(tile_id, removed_at, note) VALUES (?,?,?)",
-        (tile_id, datetime.now().isoformat(timespec="seconds"), note),
+    """登记一片试片的实际取出；该片已有记录（或试片不存在）则返回 False。
+
+    单条 INSERT ... WHERE NOT EXISTS 语句：SQLite 会在写锁内原子执行，
+    两位老师同时提交同一片时，后到的事务在锁释放后重新求值 WHERE，
+    不会重复入账——不再依赖“先查后插”两步（并发下会双双通过检查）。
+    """
+    cur = conn.execute(
+        "INSERT INTO removals(tile_id, removed_at, note)"
+        " SELECT ?, ?, ?"
+        " WHERE EXISTS (SELECT 1 FROM tiles WHERE id = ?)"
+        " AND NOT EXISTS (SELECT 1 FROM removals WHERE tile_id = ?)",
+        (tile_id, datetime.now().isoformat(timespec="seconds"), note,
+         tile_id, tile_id),
     )
-    return True
+    return cur.rowcount > 0
 
 
-def removal_log(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    return conn.execute(
+def removal_log(conn: sqlite3.Connection) -> list[dict]:
+    """取出记录：每片一笔，取出时间用最先入账的记录。
+
+    旧账可能同片多笔（并发重复登记的历史数据）：原始行全部保留，
+    放在 entries 里供页面展开核对各笔时间与备注。
+    """
+    rows = conn.execute(
         "SELECT r.id, r.tile_id, t.code, t.group_name, t.glaze, t.layer,"
         " r.removed_at, r.note"
         " FROM removals r JOIN tiles t ON t.id = r.tile_id"
-        " ORDER BY r.removed_at DESC, r.id DESC"
+        " ORDER BY r.tile_id, r.removed_at, r.id"
     ).fetchall()
+    by_tile: dict[int, list[sqlite3.Row]] = {}
+    for r in rows:
+        by_tile.setdefault(r["tile_id"], []).append(r)
+    logs = []
+    for tile_id, entries in by_tile.items():
+        first = entries[0]  # 已按 (removed_at, id) 升序 → 最先入账的一笔
+        logs.append({
+            "tile_id": tile_id,
+            "code": first["code"],
+            "group_name": first["group_name"],
+            "glaze": first["glaze"],
+            "layer": first["layer"],
+            "removed_at": first["removed_at"],
+            "note": first["note"],
+            "entries": entries,            # 该片全部原始记录（含历史重复）
+            "dup_count": len(entries),
+        })
+    logs.sort(key=lambda e: (e["removed_at"], e["tile_id"]), reverse=True)
+    return logs
