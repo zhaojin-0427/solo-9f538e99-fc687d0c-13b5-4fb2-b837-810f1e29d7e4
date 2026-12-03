@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}配温方案 · 陶艺配温{% endblock %}
+{% block body %}
+<h2>配温方案：保住必留组且留组数最多</h2>
+
+<div class="card">
+  <p>设温上下限 <span class="range">{{ bounds[0] }}℃ ~ {{ bounds[1] }}℃</span>；
+     必留组：
+     {% for g in must_keep %}<span class="pill keep">{{ g }}</span>{% else %}<span class="muted">未指定</span>{% endfor %}
+  </p>
+  <p class="muted">每组可行区间 = 组内各片可接受温区按其所在层温差换算到“设温”后的交集。</p>
+</div>
+
+<h3>各组可行设温区间</h3>
+<table>
+  <tr><th>对照组</th><th>齐全</th><th>可行设温区间</th><th>必留</th></tr>
+  {% for name, g in info.items() %}
+  <tr>
+    <td>{{ name }}</td>
+    <td>{% if g.complete %}<span class="pill keep">齐全</span>{% else %}<span class="pill drop">缺片</span>{% endif %}</td>
+    <td>{% if g.feasible %}<span class="range">{{ g.feasible[0] }}℃ ~ {{ g.feasible[1] }}℃</span>
+        {% else %}<span class="muted">无</span>{% endif %}</td>
+    <td>{% if name in must_keep %}✔{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+{% if result and result.feasible %}
+  <h3>必留组共同可行区间</h3>
+  <div class="card">
+    <p><span class="range">{{ result.must_keep_range[0] }}℃ ~ {{ result.must_keep_range[1] }}℃</span>
+       （已与本炉上下限取交集）</p>
+  </div>
+
+  <h3>最优设温区间（留组数最多：{{ result.max_kept }} 组）</h3>
+  {% for lo, hi, count, groups in result.intervals %}
+  <div class="card">
+    <p>区间 <span class="range">{{ lo }}℃ ~ {{ hi }}℃</span>（整数含端点，共 {{ hi - lo + 1 }} 个可选温度），
+       可留 {{ count }} 组：
+       {% for g in groups %}<span class="pill keep">{{ g }}</span>{% endfor %}
+    </p>
+    <form class="inline" method="post" action="{{ url_for('select_temp') }}">
+      <label style="display:inline">在此区间选温：
+        <input type="number" step="1" min="{{ lo }}" max="{{ hi }}" name="temp" value="{{ lo }}" required>℃
+      </label>
+      <button type="submit">选温并查看取片清单</button>
+    </form>
+  </div>
+  {% else %}
+    <p class="muted">没有满足必留要求的温度。</p>
+  {% endfor %}
+{% elif result %}
+  <h3>无解</h3>
+  <div class="card">
+    <p class="pill drop">必留组无法全留</p>
+    <p>{{ result.reason }}。请调整必留组、炉况设置，或先到「取片清单」处理取出记录。</p>
+    <p class="muted">历史取出记录仍予保留，可在「取出记录」页查看；试片管理页可一键恢复演示数据。</p>
+  </div>
+{% endif %}
+
+{% if selected_temp is not none %}
+  <p class="muted">当前已选设温 {{ selected_temp }}℃，可前往
+    <a href="{{ url_for('removals_page') }}">取片清单</a> 核对。</p>
+{% endif %}
+{% endblock %}

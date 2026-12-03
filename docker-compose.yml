@@ -1,0 +1,12 @@
+services:
+  kiln:
+    build: .
+    container_name: kiln-firing
+    ports:
+      - "5000:5000"
+    volumes:
+      - kiln-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  kiln-data:

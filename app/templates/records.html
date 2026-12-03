@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}取出记录 · 陶艺配温{% endblock %}
+{% block body %}
+<h2>实际取出记录</h2>
+<table>
+  <tr><th>记录号</th><th>试片编号</th><th>对照组</th><th>釉色</th><th>层</th><th>取出时间</th><th>备注</th></tr>
+  {% for r in logs %}
+  <tr>
+    <td>{{ r.id }}</td>
+    <td>{{ r.code }}</td>
+    <td>{{ r.group_name }}</td>
+    <td>{{ r.glaze }}</td>
+    <td>{{ r.layer }}</td>
+    <td>{{ r.removed_at }}</td>
+    <td>{{ r.note or "" }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">暂无取出记录。</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">即使必留组无解，取出记录也会完整保留在此页。</p>
+{% endblock %}

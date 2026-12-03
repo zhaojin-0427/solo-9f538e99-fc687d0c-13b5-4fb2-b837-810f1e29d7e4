@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}总览 · 陶艺配温{% endblock %}
+{% block body %}
+<h2>本炉总览</h2>
+<div class="card">
+  <p>
+    本炉设温上下限：<span class="range">{{ bounds[0] }}℃ ~ {{ bounds[1] }}℃</span>（整数，含端点）　·
+    当前选温：
+    {% if selected_temp is not none %}<span class="range">{{ selected_temp }}℃</span>
+    {% else %}<span class="muted">尚未选温</span>{% endif %}
+  </p>
+  <p>各层相对设温的实测温差：
+    {% for layer, d in offsets|dictsort %}
+      <span class="pill done">{{ layer }} {{ "%+d"|format(d) }}℃</span>
+    {% else %}<span class="muted">未设置</span>{% endfor %}
+    {% if missing_offsets %}
+      <br><span class="pill drop">缺少温差的层：{{ missing_offsets|join("、") }}</span>
+    {% endif %}
+  </p>
+  <p>必留组：
+    {% for g in must_keep %}<span class="pill keep">{{ g }}</span>{% else %}<span class="muted">未指定</span>{% endfor %}
+  </p>
+  <p class="muted">试片共 {{ tile_count }} 片；已登记取出 {{ logs|length }} 片。
+     留窑规则：只有全组齐全且每片都能达标，整组才可留窑。</p>
+</div>
+
+<h3>对照组状态</h3>
+<table>
+  <tr><th>对照组</th><th>片数</th><th>在窑</th><th>是否齐全</th><th>整组达标设温区间</th><th>说明</th></tr>
+  {% for name, g in info.items() %}
+  <tr>
+    <td>{{ name }}</td>
+    <td>{{ g.total }}</td>
+    <td>{{ g.inside }}</td>
+    <td>{% if g.complete %}<span class="pill keep">齐全</span>{% else %}<span class="pill drop">缺片</span>{% endif %}</td>
+    <td>{% if g.feasible %}<span class="range">{{ g.feasible[0] }}℃ ~ {{ g.feasible[1] }}℃</span>
+        {% else %}<span class="muted">无（缺温差或温区无交集）</span>{% endif %}</td>
+    <td class="muted">
+      {% if not g.complete %}已有取出记录，整组不可留窑
+      {% elif g.feasible is none %}层温差缺失或组内温区无交集
+      {% else %}在区间内选温可整组达标{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+<p><a href="{{ url_for('plan_page') }}"><button>查看配温方案</button></a></p>
+{% endblock %}

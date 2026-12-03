@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}炉况设置 · 陶艺配温{% endblock %}
+{% block body %}
+<h2>炉况设置</h2>
+<form method="post" class="card">
+  <div class="grid2">
+    <div>
+      <h3 style="margin-top:0">本炉设温上下限（整数摄氏度，含端点）</h3>
+      <label>设温下限</label>
+      <input type="number" step="1" name="temp_low" value="{{ bounds[0] }}" required>
+      <label>设温上限</label>
+      <input type="number" step="1" name="temp_high" value="{{ bounds[1] }}" required>
+    </div>
+    <div>
+      <h3 style="margin-top:0">各层相对设温的实测温差</h3>
+      {% for layer in layers %}
+      <label>{{ layer }}（实际温度 = 设温 {{ "%+d"|format(offsets.get(layer, 0)) }}℃）</label>
+      <input type="number" step="1" name="offset_{{ layer }}" value="{{ offsets.get(layer, '') }}" required>
+      {% endfor %}
+      <p class="muted">温差可正可负；例如下层 +20 表示该层实际比设温高 20℃。</p>
+    </div>
+  </div>
+  <h3>必留组（可多选；不选表示无必留要求）</h3>
+  {% for g in group_names %}
+    <label style="display:inline-block;margin-right:16px">
+      <input type="checkbox" name="must_keep" value="{{ g }}"
+        {% if g in must_keep %}checked{% endif %}> {{ g }}
+    </label>
+  {% endfor %}
+  <p><button type="submit">保存设置</button></p>
+</form>
+{% endblock %}

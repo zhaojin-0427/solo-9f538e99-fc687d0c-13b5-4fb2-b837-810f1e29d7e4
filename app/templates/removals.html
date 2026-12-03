@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}取片清单 · 陶艺配温{% endblock %}
+{% block body %}
+<h2>取片清单与实际取出登记</h2>
+
+{% if selected_temp is none %}
+  <div class="card"><p>尚未选温，请到 <a href="{{ url_for('plan_page') }}">配温方案</a> 页选择设温。</p></div>
+{% else %}
+  <div class="card">
+    <p>当前设温 <span class="range">{{ plan.temp }}℃</span>（本炉上下限 {{ bounds[0] }}~{{ bounds[1] }}℃）。
+       各层实际温度 = 设温 + 层温差。</p>
+    <p>可留窑组（{{ plan.keep_groups|length }}）：
+      {% for g in plan.keep_groups %}<span class="pill keep">{{ g }}</span>{% else %}<span class="muted">无</span>{% endfor %}
+    </p>
+    <p>需取片组（{{ plan.drop_groups|length }}）：
+      {% for g in plan.drop_groups %}<span class="pill drop">{{ g }}</span>{% else %}<span class="muted">无</span>{% endfor %}
+    </p>
+  </div>
+
+  {% if warnings %}
+  <div class="flash warn">
+    <strong>重新核对：以下缺片组仍有试片在窑内，按规则这些试片也必须取出。</strong>
+    {% for w in warnings %}
+      <br>· {{ w.group }}：已取 {{ w.removed_count }} 片，在窑 {{ w.inside|length }} 片
+      （{% for t in w.inside %}{{ t.code }}{% if not loop.last %}、{% endif %}{% endfor %}）
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('register') }}">
+    <table>
+      <tr>
+        <th>取出</th><th>试片编号</th><th>对照组</th><th>釉色</th><th>层</th>
+        <th>层温差</th><th>实际温度</th><th>可接受温区</th><th>达标</th><th>判定</th>
+      </tr>
+      {% for row in plan.rows %}
+      {% set t = row.tile %}
+      <tr class="{% if t.removed %}removed{% endif %}">
+        <td>
+          {% if row.action == "取出" %}
+            <input type="checkbox" name="tile_ids" value="{{ t.id }}" checked>
+          {% endif %}
+        </td>
+        <td>{{ t.code }}</td>
+        <td>{{ t.group_name }}</td>
+        <td>{{ t.glaze }}</td>
+        <td>{{ t.layer }}</td>
+        <td>{{ "%+d"|format(offsets[t.layer]) }}℃</td>
+        <td>{{ row.actual_temp }}℃</td>
+        <td>{{ t.low }}℃ ~ {{ t.high }}℃</td>
+        <td>{% if row.in_range %}<span class="pill keep">达标</span>{% else %}<span class="pill drop">不达标</span>{% endif %}</td>
+        <td>
+          {% if row.action == "留窑" %}<span class="pill keep">留窑</span>
+          {% elif row.action == "取出" %}<span class="pill drop">取出</span>
+          {% else %}<span class="pill done">已取出</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    <label>登记备注（可选）</label>
+    <input type="text" name="note" style="min-width:320px" placeholder="例如：开窑门第三层取出">
+    <p>
+      <button type="submit">登记实际取出并重新核对</button>
+      <span class="muted">默认勾选当前清单中所有应取且仍在窑的试片，可调整勾选。</span>
+    </p>
+  </form>
+{% endif %}
+{% endblock %}

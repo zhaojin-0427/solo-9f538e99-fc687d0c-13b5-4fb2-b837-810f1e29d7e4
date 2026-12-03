@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}试片管理 · 陶艺配温{% endblock %}
+{% block body %}
+<h2>试片管理</h2>
+
+<h3>添加试片</h3>
+<form method="post" class="card">
+  <input type="hidden" name="action" value="add">
+  <div class="grid2">
+    <div>
+      <label>试片编号（唯一）</label><input type="text" name="code" required>
+      <label>对照组</label><input type="text" name="group_name" required>
+      <label>釉色</label><input type="text" name="glaze" required>
+    </div>
+    <div>
+      <label>所在层</label><input type="text" name="layer" placeholder="上层 / 中层 / 下层" required>
+      <label>可接受温区下限（含端点）</label><input type="number" step="1" name="low" required>
+      <label>可接受温区上限（含端点）</label><input type="number" step="1" name="high" required>
+      <label>备注</label><input type="text" name="note">
+    </div>
+  </div>
+  <p><button type="submit">添加</button>
+     <span class="muted">新层需先到炉况设置补填该层实测温差。</span></p>
+</form>
+
+<h3>在库试片（{{ rows|length }} 片）</h3>
+<table>
+  <tr><th>编号</th><th>对照组</th><th>釉色</th><th>层</th><th>可接受实际温区</th><th>对应设温区间</th><th>状态</th></tr>
+  {% for t, fr in rows %}
+  <tr class="{% if t.removed %}removed{% endif %}">
+    <td>{{ t.code }}</td>
+    <td>{{ t.group_name }}</td>
+    <td>{{ t.glaze }}</td>
+    <td>{{ t.layer }}</td>
+    <td>{{ t.low }}℃ ~ {{ t.high }}℃</td>
+    <td>{% if fr %}{{ fr[0] }}℃ ~ {{ fr[1] }}℃{% else %}<span class="muted">缺层温差</span>{% endif %}</td>
+    <td>{% if t.removed %}<span class="pill done">已取出 {{ t.removed_at }}</span>{% else %}<span class="pill keep">在窑</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<form method="post" onsubmit="return confirm('确定恢复演示数据？全部取出记录将被清空。');">
+  <input type="hidden" name="action" value="reset">
+  <button type="submit" class="secondary">恢复演示数据（清空取出记录）</button>
+</form>
+{% endblock %}
